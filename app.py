@@ -266,7 +266,7 @@ with tab2:
             st.json(json.loads(row["reasons"]))
             st.markdown("**Follow-up draft**")
             st.write(row["follow_up"])
-            audit = pd.read_sql_query("SELECT timestamp,event,detail FROM audit WHERE vendor_id=? ORDER BY id",(int(selected),),conn)
+           audit = pd.read_sql_query(    "SELECT timestamp,event,detail FROM audit WHERE vendor_id=? ORDER BY id",    conn,    params=(int(selected),))
             st.markdown("**Audit trail**")
             st.dataframe(audit,use_container_width=True,hide_index=True)
     conn.close()
