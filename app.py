@@ -1,4 +1,3 @@
-
 import os
 import re
 import io
@@ -13,6 +12,10 @@ import streamlit as st
 from pypdf import PdfReader
 
 
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
 DB_PATH = os.getenv("VENDOR_DB_PATH", "vendor_onboarding.db")
 
 st.set_page_config(
@@ -23,11 +26,14 @@ st.set_page_config(
 
 
 # ============================================================
-# 1. DATABASE
+# 2. DATABASE
 # ============================================================
 
 def db():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(
+        DB_PATH,
+        check_same_thread=False
+    )
     conn.row_factory = sqlite3.Row
 
     conn.execute("""
@@ -83,7 +89,7 @@ def log_event(conn, vendor_id, event, detail):
 
 
 # ============================================================
-# 2. DOCUMENT EXTRACTION
+# 3. DOCUMENT EXTRACTION
 # ============================================================
 
 def extract_pdf_text(file_bytes):
@@ -100,7 +106,6 @@ def extract_pdf_text(file_bytes):
 
 
 def extract_fields(document_text):
-
     keys = [
         "vendor_name",
         "country",
@@ -111,11 +116,13 @@ def extract_fields(document_text):
         "email"
     ]
 
+    if not document_text.strip():
+        return {key: "" for key in keys}, "Manual entry"
+
+    # Optional AI extraction
     api_key = os.getenv("OPENAI_API_KEY")
 
-    # Optional AI-based extraction
-    if api_key and document_text.strip():
-
+    if api_key:
         try:
             from openai import OpenAI
 
@@ -123,12 +130,12 @@ def extract_fields(document_text):
 
             prompt = (
                 "Extract vendor onboarding information from "
-                "the document text.\n"
+                "the following documents.\n"
                 "Return only valid JSON with these keys:\n"
                 "vendor_name, country, gstin, pan, "
                 "bank_account, bank_name, email.\n"
-                "Use empty strings for unavailable fields. "
-                "Do not guess missing information.\n\n"
+                "Use empty strings for missing information. "
+                "Never invent information.\n\n"
                 + document_text[:16000]
             )
 
@@ -159,10 +166,11 @@ def extract_fields(document_text):
         except Exception as exc:
             st.warning(
                 "AI extraction unavailable. "
-                f"Using text/manual verification instead. ({exc})"
+                "Manual verification is required. "
+                f"Details: {exc}"
             )
 
-    # Fallback: labelled text extraction
+    # Label-based extraction fallback
     patterns = {
         "vendor_name": (
             r"(?:legal\s+)?(?:vendor|company)\s+name"
@@ -181,9 +189,9 @@ def extract_fields(document_text):
     result = {key: "" for key in keys}
 
     for key, label in patterns.items():
-
         match = re.search(
-            r"(?im)^\s*(?:" + label + r")\s*[:\-]\s*(.+?)\s*$",
+            r"(?im)^\s*(?:" + label +
+            r")\s*[:\-]\s*(.+?)\s*$",
             document_text
         )
 
@@ -194,7 +202,7 @@ def extract_fields(document_text):
 
 
 # ============================================================
-# 3. VALIDATION ENGINE
+# 4. VALIDATION FUNCTIONS
 # ============================================================
 
 def clean(value):
@@ -206,7 +214,6 @@ def clean(value):
 
 
 def valid_gstin(value):
-
     value = re.sub(
         r"\s",
         "",
@@ -222,7 +229,6 @@ def valid_gstin(value):
 
 
 def valid_pan(value):
-
     value = re.sub(
         r"\s",
         "",
@@ -238,7 +244,6 @@ def valid_pan(value):
 
 
 def validate(data, conn, document_hash):
-
     passed = []
     warnings = []
     hard = []
@@ -253,8 +258,7 @@ def validate(data, conn, document_hash):
     ]
 
     missing = [
-        field
-        for field in required
+        field for field in required
         if not clean(data.get(field))
     ]
 
@@ -264,9 +268,7 @@ def validate(data, conn, document_hash):
             + ", ".join(missing)
         )
     else:
-        passed.append(
-            "All required fields are present"
-        )
+        passed.append("All required fields are present")
 
     gstin = clean(data.get("gstin")).replace(" ", "").upper()
     pan = clean(data.get("pan")).replace(" ", "").upper()
@@ -278,44 +280,38 @@ def validate(data, conn, document_hash):
         clean(data.get("bank_account"))
     )
 
-    # GSTIN check
+    # GSTIN validation
     if gstin:
-
         if valid_gstin(gstin):
             passed.append("GSTIN format is valid")
         else:
             hard.append("GSTIN format is invalid")
 
-    # PAN check
+    # PAN validation
     if pan:
-
         if valid_pan(pan):
             passed.append("PAN format is valid")
         else:
             hard.append("PAN format is invalid")
 
-    # Email check
+    # Email validation
     if email:
-
         if re.fullmatch(
             r"[^@\s]+@[^@\s]+\.[^@\s]+",
             email
         ):
             passed.append("Email format is valid")
         else:
-            warnings.append(
-                "Email address format needs review"
-            )
+            warnings.append("Email address format needs review")
 
-    # Bank account format check
+    # Bank account format
     if bank_account and not bank_account.isdigit():
-
         warnings.append(
             "Bank account number contains non-numeric "
             "characters; verify manually"
         )
 
-    # Duplicate checks
+    # Existing records for duplicate detection
     existing_rows = conn.execute(
         """
         SELECT id, gstin, bank_account, document_hash
@@ -323,8 +319,8 @@ def validate(data, conn, document_hash):
         """
     ).fetchall()
 
+    # Duplicate document detection
     for existing in existing_rows:
-
         if (
             document_hash
             and existing["document_hash"] == document_hash
@@ -335,21 +331,19 @@ def validate(data, conn, document_hash):
             )
             break
 
+    # Duplicate GSTIN detection
     for existing in existing_rows:
+        old_gstin = clean(existing["gstin"]).upper()
 
-        if (
-            gstin
-            and existing["gstin"]
-            and gstin == existing["gstin"].upper()
-        ):
+        if gstin and old_gstin and gstin == old_gstin:
             hard.append(
                 "Duplicate GSTIN detected "
                 f"(matches submission #{existing['id']})"
             )
             break
 
+    # Repeated bank account detection
     for existing in existing_rows:
-
         old_bank = re.sub(
             r"\s",
             "",
@@ -367,12 +361,11 @@ def validate(data, conn, document_hash):
             )
             break
 
-    # Vendor name and bank account holder comparison
+    # Vendor and bank account holder name comparison
     vendor_name = clean(data.get("vendor_name"))
     bank_name = clean(data.get("bank_name"))
 
     if vendor_name and bank_name:
-
         similarity = SequenceMatcher(
             None,
             vendor_name.lower(),
@@ -380,20 +373,17 @@ def validate(data, conn, document_hash):
         ).ratio()
 
         if similarity < 0.45:
-
             warnings.append(
                 "Vendor legal name and bank account name "
                 "appear inconsistent; manual verification required"
             )
-
         else:
-
             passed.append(
                 "Vendor name and bank account name "
                 "are broadly consistent"
             )
 
-    # Final decision
+    # Decision engine
     if hard:
         status = "Rejected"
         risk = "High"
@@ -410,13 +400,11 @@ def validate(data, conn, document_hash):
 
 
 # ============================================================
-# 4. VENDOR COMMUNICATION
+# 5. FOLLOW-UP COMMUNICATION
 # ============================================================
 
 def make_follow_up(status, warnings, hard):
-
     if status == "Approved":
-
         return (
             "Your vendor registration has passed the "
             "configured checks and is approved for the "
@@ -426,7 +414,6 @@ def make_follow_up(status, warnings, hard):
     issues = warnings + hard
 
     if status == "Rejected":
-
         return (
             "Your submission could not be approved because: "
             + "; ".join(issues)
@@ -443,7 +430,101 @@ def make_follow_up(status, warnings, hard):
 
 
 # ============================================================
-# 5. APPLICATION HEADER
+# 6. SAVE VENDOR SUBMISSION
+# ============================================================
+
+def save_submission(data, document_name, document_hash, demo=False):
+    conn = db()
+
+    status, risk, passed, warnings, hard = validate(
+        data,
+        conn,
+        document_hash
+    )
+
+    follow_up = make_follow_up(
+        status,
+        warnings,
+        hard
+    )
+
+    reasons = {
+        "passed": passed,
+        "warnings": warnings,
+        "hard": hard
+    }
+
+    cursor = conn.execute(
+        """
+        INSERT INTO vendors (
+            created_at,
+            vendor_name,
+            country,
+            gstin,
+            pan,
+            bank_account,
+            bank_name,
+            email,
+            document_name,
+            document_hash,
+            extracted_json,
+            status,
+            risk_level,
+            reasons,
+            follow_up
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            datetime.now().isoformat(timespec="seconds"),
+            data["vendor_name"],
+            data["country"],
+            data["gstin"],
+            data["pan"],
+            data["bank_account"],
+            data["bank_name"],
+            data["email"],
+            document_name,
+            document_hash,
+            json.dumps(data),
+            status,
+            risk,
+            json.dumps(reasons),
+            follow_up
+        )
+    )
+
+    vendor_id = cursor.lastrowid
+    conn.commit()
+
+    event = (
+        "DEMO_SCENARIO_RUN"
+        if demo
+        else "VALIDATION_COMPLETED"
+    )
+
+    log_event(
+        conn,
+        vendor_id,
+        event,
+        f"Status={status}; Risk={risk}"
+    )
+
+    conn.close()
+
+    return {
+        "id": vendor_id,
+        "status": status,
+        "risk": risk,
+        "passed": passed,
+        "warnings": warnings,
+        "hard": hard,
+        "follow": follow_up
+    }
+
+
+# ============================================================
+# 7. APPLICATION HEADER
 # ============================================================
 
 st.title("🧾 Vendor Onboarding Automation")
@@ -454,7 +535,6 @@ st.caption(
 )
 
 with st.sidebar:
-
     st.header("System configuration")
 
     st.write(
@@ -470,26 +550,27 @@ with st.sidebar:
 
     st.info(
         "Prototype limitation: GSTIN/PAN checks validate "
-        "format only. No live government, bank, sanctions, "
+        "format only. No live government, bank, sanctions "
         "or registry verification is performed."
     )
 
+    st.caption(
+        "Scanned PDF OCR is not enabled in this version."
+    )
 
-tab1, tab2, tab3 = st.tabs(
-    [
-        "➕ New submission",
-        "📊 Operations dashboard",
-        "🧪 Demo scenarios"
-    ]
-)
+
+tab1, tab2, tab3 = st.tabs([
+    "➕ New submission",
+    "📊 Operations dashboard",
+    "🧪 Demo scenarios"
+])
 
 
 # ============================================================
-# 6. TAB 1 — NEW SUBMISSION
+# 8. TAB 1 — NEW SUBMISSION
 # ============================================================
 
 with tab1:
-
     st.subheader("1. Upload vendor documents")
 
     uploaded_files = st.file_uploader(
@@ -508,13 +589,10 @@ with tab1:
     uploaded_names = []
     document_summary = []
 
-    # Process all uploaded PDFs
     if uploaded_files:
-
         st.markdown("### Uploaded document checklist")
 
         for index, uploaded_file in enumerate(uploaded_files):
-
             st.markdown(
                 f"**Document {index + 1}: {uploaded_file.name}**"
             )
@@ -554,7 +632,6 @@ with tab1:
             })
 
             if file_text.strip():
-
                 combined_text_parts.append(
                     f"\nDOCUMENT TYPE: {document_type}\n"
                     f"FILE NAME: {uploaded_file.name}\n"
@@ -564,13 +641,10 @@ with tab1:
                 st.success(
                     f"{document_type}: text extracted successfully."
                 )
-
             else:
-
                 st.warning(
                     f"{uploaded_file.name}: no selectable text found. "
-                    "Enter details manually; scanned-PDF OCR is "
-                    "not enabled in this prototype."
+                    "Manual entry is required."
                 )
 
         st.dataframe(
@@ -580,14 +654,12 @@ with tab1:
         )
 
         with st.expander("Document text preview"):
-
             st.text(
                 "\n\n".join(combined_text_parts)[:10000]
-                or "No selectable text found in uploaded PDFs."
+                or "No selectable text found."
             )
 
     else:
-
         st.info(
             "Upload one or more vendor supporting PDFs, "
             "or enter the details manually below."
@@ -598,12 +670,10 @@ with tab1:
     document_hash = ""
 
     if document_hashes:
-
         document_hash = hashlib.sha256(
             "|".join(sorted(document_hashes)).encode("utf-8")
         ).hexdigest()
 
-    # Extract information
     initial, extraction_method = extract_fields(combined_text)
 
     st.caption(
@@ -611,13 +681,10 @@ with tab1:
         "Review and correct every field before processing."
     )
 
-    # Vendor submission form
     with st.form("vendor_submission_form", clear_on_submit=False):
-
         left, right = st.columns(2)
 
         with left:
-
             vendor_name = st.text_input(
                 "Legal vendor / company name",
                 value=initial.get("vendor_name", "")
@@ -639,7 +706,6 @@ with tab1:
             )
 
         with right:
-
             bank_name = st.text_input(
                 "Bank account holder name",
                 value=initial.get("bank_name", "")
@@ -660,19 +726,12 @@ with tab1:
             type="primary"
         )
 
-    # Process submission
     if submitted:
-
         if not vendor_name.strip():
-
             st.error(
                 "Vendor legal name is required to create a submission."
             )
-
         else:
-
-            conn = db()
-
             data = {
                 "vendor_name": vendor_name.strip(),
                 "country": country.strip(),
@@ -683,96 +742,22 @@ with tab1:
                 "email": email.strip()
             }
 
-            status, risk, passed, warnings, hard = validate(
+            result = save_submission(
                 data,
-                conn,
+                ", ".join(uploaded_names),
                 document_hash
             )
 
-            follow_up = make_follow_up(
-                status,
-                warnings,
-                hard
-            )
-
-            cursor = conn.execute(
-                """
-                INSERT INTO vendors (
-                    created_at,
-                    vendor_name,
-                    country,
-                    gstin,
-                    pan,
-                    bank_account,
-                    bank_name,
-                    email,
-                    document_name,
-                    document_hash,
-                    extracted_json,
-                    status,
-                    risk_level,
-                    reasons,
-                    follow_up
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    datetime.now().isoformat(timespec="seconds"),
-                    data["vendor_name"],
-                    data["country"],
-                    data["gstin"],
-                    data["pan"],
-                    data["bank_account"],
-                    data["bank_name"],
-                    data["email"],
-                    ", ".join(uploaded_names),
-                    document_hash,
-                    json.dumps(data),
-                    status,
-                    risk,
-                    json.dumps({
-                        "passed": passed,
-                        "warnings": warnings,
-                        "hard": hard
-                    }),
-                    follow_up
-                )
-            )
-
-            vendor_id = cursor.lastrowid
-
-            conn.commit()
-
-            log_event(
-                conn,
-                vendor_id,
-                "VALIDATION_COMPLETED",
-                f"Status={status}; Risk={risk}"
-            )
-
-            conn.close()
-
-            st.session_state["last_result"] = {
-                "id": vendor_id,
-                "status": status,
-                "risk": risk,
-                "passed": passed,
-                "warnings": warnings,
-                "hard": hard,
-                "follow": follow_up
-            }
+            st.session_state["last_result"] = result
 
             st.success(
-                f"Submission #{vendor_id} processed successfully."
+                f"Submission #{result['id']} processed successfully."
             )
 
-    # Display decision
     if "last_result" in st.session_state:
-
         result = st.session_state["last_result"]
 
         st.divider()
-
         st.subheader(
             f"Decision for submission #{result['id']}"
         )
@@ -790,53 +775,34 @@ with tab1:
 
         c1, c2, c3 = st.columns(3)
 
-        c1.metric(
-            "Checks passed",
-            len(result["passed"])
-        )
+        c1.metric("Checks passed", len(result["passed"]))
+        c2.metric("Warnings", len(result["warnings"]))
+        c3.metric("Hard failures", len(result["hard"]))
 
-        c2.metric(
-            "Warnings",
-            len(result["warnings"])
-        )
-
-        c3.metric(
-            "Hard failures",
-            len(result["hard"])
-        )
-
-        sections = [
+        for heading, items in [
             ("Passed checks", result["passed"]),
             ("Warnings", result["warnings"]),
             ("Hard failures", result["hard"])
-        ]
-
-        for heading, items in sections:
-
+        ]:
             if items:
-
                 st.markdown(f"**{heading}**")
-
                 for item in items:
                     st.write("• " + item)
 
         st.markdown("**Vendor communication draft**")
-
         st.info(result["follow"])
 
         st.caption(
             "Automated outcomes are screening recommendations. "
-            "A human reviewer should verify high-impact findings "
-            "before onboarding."
+            "A human reviewer should verify high-impact findings."
         )
 
 
 # ============================================================
-# 7. TAB 2 — OPERATIONS DASHBOARD
+# 9. TAB 2 — OPERATIONS DASHBOARD
 # ============================================================
 
 with tab2:
-
     st.subheader("Onboarding overview")
 
     conn = db()
@@ -859,19 +825,14 @@ with tab2:
     )
 
     if df.empty:
-
         st.info(
-            "No submissions yet. Add a vendor or load the demo scenarios."
+            "No submissions yet. Add a vendor or run a demo scenario."
         )
 
     else:
-
         c1, c2, c3, c4 = st.columns(4)
 
-        c1.metric(
-            "Total submissions",
-            len(df)
-        )
+        c1.metric("Total submissions", len(df))
 
         c2.metric(
             "Approved",
@@ -888,17 +849,20 @@ with tab2:
             int((df["status"] == "Rejected").sum())
         )
 
+        st.markdown("### Vendor submission records")
+
         st.dataframe(
             df,
             use_container_width=True,
             hide_index=True
         )
 
+        st.markdown("### Decision distribution")
+
         st.bar_chart(
             df["status"].value_counts()
         )
 
-        # Inspect submission
         selected_id = st.selectbox(
             "Inspect submission",
             df["id"].tolist(),
@@ -911,6 +875,7 @@ with tab2:
         ).fetchone()
 
         if row:
+            st.divider()
 
             st.markdown(
                 f"**Vendor:** {row['vendor_name']} "
@@ -922,23 +887,21 @@ with tab2:
             except json.JSONDecodeError:
                 reasons = {}
 
+            st.markdown("### Validation results")
             st.json(reasons)
 
-            st.markdown("**Follow-up draft**")
-
+            st.markdown("### Follow-up draft")
             st.write(row["follow_up"])
 
-            # Human review
+            # Human review section
             st.divider()
-
             st.markdown("### Human review")
 
             review_data = reasons.get("human_review")
 
             if review_data:
-
                 st.success(
-                    f"This submission has already been marked "
+                    "This submission has already been marked "
                     f"{review_data.get('decision')}."
                 )
 
@@ -961,14 +924,12 @@ with tab2:
                 )
 
             elif row["status"] == "Pending":
-
                 st.warning(
                     "This vendor requires manual verification "
                     "before onboarding can be completed."
                 )
 
                 with st.form(f"review_form_{selected_id}"):
-
                     reviewer_decision = st.radio(
                         "Final reviewer decision",
                         ["Approve", "Reject"],
@@ -994,18 +955,15 @@ with tab2:
                     )
 
                 if review_submitted:
-
                     if (
                         not reviewer_name.strip()
                         or not reviewer_remarks.strip()
                     ):
-
                         st.error(
                             "Enter both reviewer name and review remarks."
                         )
 
                     else:
-
                         final_status = (
                             "Approved"
                             if reviewer_decision == "Approve"
@@ -1028,16 +986,13 @@ with tab2:
                         }
 
                         if final_status == "Approved":
-
                             new_follow_up = (
                                 "Your vendor registration has been "
                                 "approved following manual review. "
                                 "The onboarding process may proceed "
                                 "to the next stage."
                             )
-
                         else:
-
                             new_follow_up = (
                                 "Your vendor registration has been "
                                 "rejected following manual review. "
@@ -1084,7 +1039,6 @@ with tab2:
                         st.rerun()
 
             else:
-
                 st.info(
                     "No manual review is currently required "
                     "for this submission."
@@ -1105,11 +1059,8 @@ with tab2:
             )
 
             if audit_df.empty:
-
                 st.caption("No audit events recorded.")
-
             else:
-
                 st.dataframe(
                     audit_df,
                     use_container_width=True,
@@ -1120,11 +1071,10 @@ with tab2:
 
 
 # ============================================================
-# 8. TAB 3 — DEMO SCENARIOS
+# 10. TAB 3 — DEMO SCENARIOS
 # ============================================================
 
 with tab3:
-
     st.subheader("Run realistic test scenarios")
 
     st.write(
@@ -1134,7 +1084,6 @@ with tab3:
     )
 
     scenarios = {
-
         "Valid vendor — expected Approved": {
             "vendor_name": "Aster Components Pvt Ltd",
             "country": "India",
@@ -1183,209 +1132,55 @@ with tab3:
 
     st.json(scenarios[chosen_scenario])
 
-            if st.button(
-            "Run selected demo scenario",
-            type="primary"
-        ):
-            conn = db()
+    if st.button(
+        "Run selected demo scenario",
+        type="primary"
+    ):
+        data = scenarios[chosen_scenario]
 
-            data = scenarios[chosen_scenario]
-
-            status, risk, passed, warnings, hard = validate(
-                data,
-                conn,
-                ""
-            )
-
-            follow_up = make_follow_up(
-                status,
-                warnings,
-                hard
-            )
-
-            document_name = "Synthetic demo data"
-            document_hash = ""
-
-            extracted_json = json.dumps(data)
-
-            reasons = json.dumps({
-                "passed": passed,
-                "warnings": warnings,
-                "hard": hard
-            })
-
-            cursor = conn.execute(
-                """
-                INSERT INTO vendors (
-                    created_at,
-                    vendor_name,
-                    country,
-                    gstin,
-                    pan,
-                    bank_account,
-                    bank_name,
-                    email,
-                    document_name,
-                    document_hash,
-                    extracted_json,
-                    status,
-                    risk_level,
-                    reasons,
-                    follow_up
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    datetime.now().isoformat(timespec="seconds"),
-                    data["vendor_name"],
-                    data["country"],
-                    data["gstin"],
-                    data["pan"],
-                    data["bank_account"],
-                    data["bank_name"],
-                    data["email"],
-                    document_name,
-                    document_hash,
-                    extracted_json,
-                    status,
-                    risk,
-                    reasons,
-                    follow_up
-                )
-            )
-
-            demo_id = cursor.lastrowid
-
-            conn.commit()
-
-            log_event(
-                conn,
-                demo_id,
-                "DEMO_SCENARIO_RUN",
-                f"Scenario={chosen_scenario}; Status={status}; Risk={risk}"
-            )
-
-            conn.close()
-
-            st.success(
-                f"Demo scenario created as submission #{demo_id}: "
-                f"{status} ({risk} risk). "
-                "Open the Operations dashboard to inspect it."
-            )
-
-        conn = db()
-
-# Remove previous synthetic demo submissions before each demo run.
-# Real vendor submissions are preserved.
-conn.execute(
-    """
-    DELETE FROM audit
-    WHERE vendor_id IN (
-        SELECT id FROM vendors
-        WHERE document_name = ?
-    )
-    """,
-    ("Synthetic demo data",)
-)
-
-conn.execute(
-    """
-    DELETE FROM vendors
-    WHERE document_name = ?
-    """,
-    ("Synthetic demo data",)
-)
-
-conn.commit()
-
-data = scenarios[chosen_scenario]
-
-        status, risk, passed, warnings, hard = validate(
+        result = save_submission(
             data,
-            conn,
-            ""
+            "Synthetic demo data",
+            "",
+            demo=True
         )
-
-        follow_up = make_follow_up(
-            status,
-            warnings,
-            hard
-        )
-
-        cursor = conn.execute(
-            """
-            INSERT INTO vendors (
-                created_at,
-                vendor_name,
-                country,
-                gstin,
-                pan,
-                bank_account,
-                bank_name,
-                email,
-                document_name,
-                document_hash,
-                extracted_json,
-                status,
-                risk_level,
-                reasons,
-                follow_up
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                datetime.now().isoformat(timespec="seconds"),
-                data["vendor_name"],
-                data["country"],
-                data["gstin"],
-                data["pan"],
-                data["bank_account"],
-                data["bank_name"],
-                data["email"],
-                "Synthetic demo data",
-                "",
-                json.dumps(data),
-                status,
-                risk,
-                json.dumps({
-                    "passed": passed,
-                    "warnings": warnings,
-                    "hard": hard
-                }),
-                follow_up
-            )
-        )
-
-        demo_id = cursor.lastrowid
-
-        conn.commit()
-
-        log_event(
-            conn,
-            demo_id,
-            "DEMO_SCENARIO_RUN",
-            (
-                f"Scenario={chosen_scenario}; "
-                f"Status={status}; Risk={risk}"
-            )
-        )
-
-        conn.close()
 
         st.success(
-            f"Demo scenario created as submission #{demo_id}: "
-            f"{status} ({risk} risk). "
+            f"Demo scenario created as submission #{result['id']}: "
+            f"{result['status']} ({result['risk']} risk). "
             "Open the Operations dashboard to inspect it."
         )
 
+        st.markdown("### Demo validation result")
+
+        st.markdown(
+            f"**Decision:** {result['status']} "
+            f"· **Risk:** {result['risk']}"
+        )
+
+        for heading, items in [
+            ("Passed checks", result["passed"]),
+            ("Warnings", result["warnings"]),
+            ("Hard failures", result["hard"])
+        ]:
+            if items:
+                st.markdown(f"**{heading}**")
+                for item in items:
+                    st.write("• " + item)
+
+        st.markdown("**Follow-up draft**")
+        st.info(result["follow"])
+
 
 # ============================================================
-# 9. FOOTER
+# 11. FOOTER
 # ============================================================
+
+st.divider()
 
 st.caption(
     "Prototype note: format validation and document text "
     "extraction are not equivalent to official verification. "
-    "OCR for scanned PDFs and live external checks are not "
-    "included unless separately integrated."
+    "Scanned-PDF OCR and live external checks are not "
+    "included in this version."
 )
