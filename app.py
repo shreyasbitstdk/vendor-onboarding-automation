@@ -259,20 +259,22 @@ with tab2:
         m4.metric("Rejected",int((df.status=="Rejected").sum()))
         st.dataframe(df, use_container_width=True, hide_index=True)
         st.bar_chart(df["status"].value_counts())
-        selected = st.selectbox("Inspect submission",df["id"].tolist())
-        row = conn.execute("SELECT * FROM vendors WHERE id=?",(int(selected),)).fetchone()
-                if row:
-            st.markdown(f"**Vendor:** {row['vendor_name']}  ·  **Decision:** {row['status']}")
-            st.json(json.loads(row["reasons"]))
-            st.markdown("**Follow-up draft**")
-            st.write(row["follow_up"])
-            audit = pd.read_sql_query(
-                "SELECT timestamp,event,detail FROM audit WHERE vendor_id=? ORDER BY id",
-                conn,
-                params=(int(selected),)
-            )
-            st.markdown("**Audit trail**")
-            st.dataframe(audit, use_container_width=True, hide_index=True)
+                    selected = st.selectbox("Inspect submission", df["id"].tolist())
+            row = conn.execute("SELECT * FROM vendors WHERE id=?", (int(selected),)).fetchone()
+
+            if row:
+                st.markdown(f"**Vendor:** {row['vendor_name']}  ·  **Decision:** {row['status']}")
+                st.json(json.loads(row["reasons"]))
+                st.markdown("**Follow-up draft**")
+                st.write(row["follow_up"])
+
+                audit = pd.read_sql_query(
+                    "SELECT timestamp,event,detail FROM audit WHERE vendor_id=? ORDER BY id",
+                    conn,
+                    params=(int(selected),)
+                )
+                st.markdown("**Audit trail**")
+                st.dataframe(audit, use_container_width=True, hide_index=True)
     conn.close()
 
 with tab3:
