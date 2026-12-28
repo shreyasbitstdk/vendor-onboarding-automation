@@ -1,4 +1,6 @@
 import os
+import io
+from pypdf import PdfReader
 import re
 import json
 import sqlite3
@@ -501,49 +503,59 @@ uploaded = st.file_uploader(
 extracted_text = ""
 doc_hash = ""
 uploaded_names = []
-
 document_results = []
 
 if uploaded:
+    import hashlib
 
-    combined_text = []
-    combined_hashes = []
+    combined_hash = hashlib.sha256()
 
-    st.markdown("### Uploaded document checklist")
-
-    for index, file in enumerate(uploaded):
-
-        st.markdown(f"**Document {index + 1}: {file.name}**")
-
-        document_type = st.selectbox(
-            f"Select document category for {file.name}",
-            [
-                "Company registration certificate",
-                "GST registration certificate",
-                "PAN card",
-                "Cancelled cheque / bank proof",
-                "Other supporting document",
-            ],
-            key=f"document_type_{index}_{file.name}",
-        )
-
+    for file in uploaded:
         file_bytes = file.getvalue()
 
-        file_hash = hashlib.sha256(file_bytes).hexdigest()
-
-        combined_hashes.append(file_hash)
-
         uploaded_names.append(file.name)
+        combined_hash.update(file_bytes)
 
-        text_content = pdf_text(file_bytes)
+        try:
+            pdf_reader = PdfReader(io.BytesIO(file_bytes))
 
-        document_results.append({
-            "filename": file.name,
-            "document_type": document_type,
-            "text": text_content,
-            "hash": file_hash,
-        })
+            pages_text = []
+            for page in pdf_reader.pages:
+                pages_text.append(page.extract_text() or "")
 
+            file_text = "\n".join(pages_text)
+
+            extracted_text += (
+                f"\n\n--- DOCUMENT: {file.name} ---\n"
+                f"{file_text}"
+            )
+
+            document_results.append({
+                "filename": file.name,
+                "status": (
+                    "Text extracted"
+                    if file_text.strip()
+                    else "No readable text"
+                ),
+                "characters": len(file_text)
+            })
+
+        except Exception as e:
+            document_results.append({
+                "filename": file.name,
+                "status": f"Extraction failed: {str(e)}",
+                "characters": 0
+            })
+
+    doc_hash = combined_hash.hexdigest()
+
+    st.success(f"{len(uploaded)} document(s) uploaded.")
+
+    st.dataframe(
+        pd.DataFrame(document_results),
+        use_container_width=True,
+        hide_index=True
+    )
         if text_content.strip():
 
             combined_text.append(
@@ -682,7 +694,17 @@ else:
                 "bank_account": bank_account,
                 "email": email,
             }
+        # Generate a combined hash for all uploaded documents
+        document_hashes = [
+            hashlib.sha256(file.getvalue()).hexdigest()
+            for file in uploaded_files
+        ]
 
+        doc_hash = (
+            hashlib.sha256("|".join(document_hashes).encode()).hexdigest()
+            if document_hashes
+            else None
+        )
             status, risk, passed, warnings, hard = validate(
                 data,
                 conn,
