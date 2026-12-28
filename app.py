@@ -1190,7 +1190,30 @@ with tab3:
 
         conn = db()
 
-        data = scenarios[chosen_scenario]
+# Remove previous synthetic demo submissions before each demo run.
+# Real vendor submissions are preserved.
+conn.execute(
+    """
+    DELETE FROM audit
+    WHERE vendor_id IN (
+        SELECT id FROM vendors
+        WHERE document_name = ?
+    )
+    """,
+    ("Synthetic demo data",)
+)
+
+conn.execute(
+    """
+    DELETE FROM vendors
+    WHERE document_name = ?
+    """,
+    ("Synthetic demo data",)
+)
+
+conn.commit()
+
+data = scenarios[chosen_scenario]
 
         status, risk, passed, warnings, hard = validate(
             data,
