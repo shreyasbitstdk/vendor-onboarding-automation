@@ -272,21 +272,18 @@ def validate(data, conn, document_hash, is_demo=False):
         clean(data.get("bank_account"))
     )
 
-    # GSTIN validation
     if gstin:
         if valid_gstin(gstin):
             passed.append("GSTIN format is valid")
         else:
             hard.append("GSTIN format is invalid")
 
-    # PAN validation
     if pan:
         if valid_pan(pan):
             passed.append("PAN format is valid")
         else:
             hard.append("PAN format is invalid")
 
-    # PAN-GSTIN consistency
     if gstin and pan and valid_gstin(gstin) and valid_pan(pan):
 
         if gstin[2:12] == pan:
@@ -298,7 +295,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 "PAN does not match the PAN embedded in GSTIN"
             )
 
-    # Email validation
     if email:
         if re.fullmatch(
             r"[^@\s]+@[^@\s]+\.[^@\s]+",
@@ -310,7 +306,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 "Email address format needs review"
             )
 
-    # Bank account validation
     if bank_account:
 
         if bank_account.isdigit() and 9 <= len(bank_account) <= 18:
@@ -322,7 +317,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 "Bank account number format needs manual verification"
             )
 
-    # Existing records:
     # Demo scenarios are fully isolated from database records.
     # Real submissions are checked against other real submissions.
 
@@ -338,7 +332,6 @@ def validate(data, conn, document_hash, is_demo=False):
             """
         ).fetchall()
 
-    # Duplicate document detection
     if document_hash:
 
         for existing in existing_rows:
@@ -353,7 +346,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 )
                 break
 
-    # Duplicate GSTIN detection
     if gstin:
 
         for existing in existing_rows:
@@ -367,7 +359,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 )
                 break
 
-    # Duplicate bank account detection
     if bank_account:
 
         for existing in existing_rows:
@@ -385,7 +376,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 )
                 break
 
-    # Vendor and bank-holder name comparison
     vendor_name = clean(data.get("vendor_name"))
     bank_name = clean(data.get("bank_name"))
 
@@ -408,7 +398,6 @@ def validate(data, conn, document_hash, is_demo=False):
                 "are broadly consistent"
             )
 
-    # Final decision
     if hard:
         status = "Rejected"
         risk = "High"
@@ -828,8 +817,14 @@ with tab2:
     df = pd.read_sql_query(
         """
         SELECT
-            id, created_at, vendor_name, country,
-            status, risk_level, gstin, email,
+            id,
+            created_at,
+            vendor_name,
+            country,
+            status,
+            risk_level,
+            gstin,
+            email,
             document_name
         FROM vendors
         ORDER BY id DESC
@@ -840,245 +835,385 @@ with tab2:
     if df.empty:
 
         st.info(
-            "No submissions yet. Add a vendor or load demo scenarios."
+            "No submissions yet. Add a vendor or load the demo scenarios."
         )
 
     else:
 
+        # Identify demo records without changing stored data.
+        df["record_type"] = df["document_name"].apply(
+            lambda value: (
+                "Demo"
+                if str(value or "") == "Synthetic demo data"
+                else "Real"
+            )
+        )
+
+        st.markdown("### Submission overview")
+
+        total_real = int((df["record_type"] == "Real").sum())
+        total_demo = int((df["record_type"] == "Demo").sum())
+
+        m1, m2, m3 = st.columns(3)
+
+        m1.metric("All submissions", len(df))
+        m2.metric("Real submissions", total_real)
+        m3.metric("Demo submissions", total_demo)
+
+        st.divider()
+
+        filter_choice = st.radio(
+            "View submissions",
+            [
+                "All submissions",
+                "Real submissions",
+                "Demo submissions"
+            ],
+            horizontal=True,
+            key="submission_type_filter"
+        )
+
+        if filter_choice == "Real submissions":
+            view_df = df[df["record_type"] == "Real"].copy()
+
+        elif filter_choice == "Demo submissions":
+            view_df = df[df["record_type"] == "Demo"].copy()
+
+        else:
+            view_df = df.copy()
+
+        # Status metrics for the selected view.
         c1, c2, c3, c4 = st.columns(4)
 
-        c1.metric("Total submissions", len(df))
+        c1.metric("Displayed submissions", len(view_df))
 
         c2.metric(
             "Approved",
-            int((df["status"] == "Approved").sum())
+            int((view_df["status"] == "Approved").sum())
         )
 
         c3.metric(
             "Pending",
-            int((df["status"] == "Pending").sum())
+            int((view_df["status"] == "Pending").sum())
         )
 
         c4.metric(
             "Rejected",
-            int((df["status"] == "Rejected").sum())
+            int((view_df["status"] == "Rejected").sum())
+        )
+
+        # Decision distribution.
+        st.markdown("### Decision distribution")
+
+        status_order = [
+            "Approved",
+            "Pending",
+            "Rejected"
+        ]
+
+        status_counts = (
+            view_df["status"]
+            .value_counts()
+            .reindex(status_order, fill_value=0)
+        )
+
+        chart_df = pd.DataFrame({
+            "Submissions": status_counts
+        })
+
+        st.bar_chart(chart_df)
+
+        # Pending review queue.
+        st.markdown("### Pending review queue")
+
+        pending_df = view_df[
+            view_df["status"] == "Pending"
+        ]
+
+        if pending_df.empty:
+
+            st.success(
+                "There are no pending submissions in the selected view."
+            )
+
+        else:
+
+            st.warning(
+                f"{len(pending_df)} submission(s) require manual review."
+            )
+
+            st.dataframe(
+                pending_df[
+                    [
+                        "id",
+                        "vendor_name",
+                        "country",
+                        "gstin",
+                        "risk_level",
+                        "created_at",
+                        "record_type"
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
+
+        # Submission register.
+        st.markdown("### Submission register")
+
+        display_df = view_df[
+            [
+                "id",
+                "created_at",
+                "vendor_name",
+                "country",
+                "record_type",
+                "status",
+                "risk_level",
+                "gstin",
+                "email"
+            ]
+        ].rename(
+            columns={"record_type": "Type"}
         )
 
         st.dataframe(
-            df,
+            display_df,
             use_container_width=True,
             hide_index=True
         )
 
-        st.bar_chart(df["status"].value_counts())
+        # Inspect records within the selected filter.
+        st.markdown("### Submission details and review")
 
-        selected_id = st.selectbox(
-            "Inspect submission",
-            df["id"].tolist(),
-            key="inspect_vendor"
-        )
+        if view_df.empty:
 
-        row = conn.execute(
-            "SELECT * FROM vendors WHERE id = ?",
-            (int(selected_id),)
-        ).fetchone()
-
-        if row:
-
-            st.markdown(
-                f"**Vendor:** {row['vendor_name']} "
-                f"· **Decision:** {row['status']}"
+            st.info(
+                "No records are available under this filter."
             )
 
-            try:
-                reasons = json.loads(row["reasons"] or "{}")
-            except json.JSONDecodeError:
-                reasons = {}
+        else:
 
-            st.json(reasons)
+            selected_id = st.selectbox(
+                "Inspect submission",
+                view_df["id"].tolist(),
+                format_func=lambda value: (
+                    f"#{value} — "
+                    f"{view_df.loc[view_df['id'] == value, 'vendor_name'].iloc[0]}"
+                ),
+                key="inspect_vendor"
+            )
 
-            st.markdown("**Follow-up draft**")
-            st.write(row["follow_up"])
+            row = conn.execute(
+                "SELECT * FROM vendors WHERE id = ?",
+                (int(selected_id),)
+            ).fetchone()
 
-            st.divider()
-            st.markdown("### Human review")
+            if row:
 
-            review_data = reasons.get("human_review")
-
-            if review_data:
-
-                st.success(
-                    f"This submission has already been marked "
-                    f"{review_data.get('decision')}."
+                st.markdown(
+                    f"**Vendor:** {row['vendor_name']} "
+                    f"· **Decision:** {row['status']}"
                 )
 
-                st.write(
-                    f"Reviewer: {review_data.get('reviewer', '')}"
-                )
+                try:
+                    reasons = json.loads(row["reasons"] or "{}")
+                except json.JSONDecodeError:
+                    reasons = {}
 
-                st.write(
-                    f"Decision: {review_data.get('decision', '')}"
-                )
+                st.markdown("**Validation results**")
+                st.json(reasons)
 
-                st.write(
-                    f"Remarks: {review_data.get('remarks', '')}"
-                )
+                st.markdown("**Follow-up draft**")
+                st.write(row["follow_up"])
 
-                st.write(
-                    f"Reviewed at: {review_data.get('reviewed_at', '')}"
-                )
+                # Human review.
+                st.divider()
 
-            elif row["status"] == "Pending":
+                st.markdown("### Human review")
 
-                st.warning(
-                    "This vendor requires manual verification "
-                    "before onboarding can be completed."
-                )
+                review_data = reasons.get("human_review")
 
-                with st.form(f"review_form_{selected_id}"):
+                if review_data:
 
-                    reviewer_decision = st.radio(
-                        "Final reviewer decision",
-                        ["Approve", "Reject"],
-                        horizontal=True
+                    st.success(
+                        f"This submission has already been marked "
+                        f"{review_data.get('decision')}."
                     )
 
-                    reviewer_name = st.text_input(
-                        "Reviewer name",
-                        placeholder="e.g. Procurement Reviewer"
+                    st.markdown("**Previous reviewer decision**")
+
+                    st.write(
+                        f"Reviewer: {review_data.get('reviewer', '')}"
                     )
 
-                    reviewer_remarks = st.text_area(
-                        "Review remarks / justification",
-                        placeholder=(
-                            "Explain the evidence checked and "
-                            "why the decision is appropriate."
-                        )
+                    st.write(
+                        f"Decision: {review_data.get('decision', '')}"
                     )
 
-                    review_submitted = st.form_submit_button(
-                        "Submit review decision",
-                        type="primary"
+                    st.write(
+                        f"Remarks: {review_data.get('remarks', '')}"
                     )
 
-                if review_submitted:
+                    st.write(
+                        f"Reviewed at: {review_data.get('reviewed_at', '')}"
+                    )
 
-                    if (
-                        not reviewer_name.strip()
-                        or not reviewer_remarks.strip()
-                    ):
+                elif row["status"] == "Pending":
 
-                        st.error(
-                            "Enter both reviewer name and review remarks."
+                    st.warning(
+                        "This vendor requires manual verification "
+                        "before onboarding can be completed."
+                    )
+
+                    with st.form(f"review_form_{selected_id}"):
+
+                        reviewer_decision = st.radio(
+                            "Final reviewer decision",
+                            ["Approve", "Reject"],
+                            horizontal=True
                         )
 
-                    else:
-
-                        final_status = (
-                            "Approved"
-                            if reviewer_decision == "Approve"
-                            else "Rejected"
+                        reviewer_name = st.text_input(
+                            "Reviewer name",
+                            placeholder="e.g. Procurement Reviewer"
                         )
 
-                        final_risk = (
-                            "Reviewed"
-                            if final_status == "Approved"
-                            else "High"
-                        )
-
-                        reasons["human_review"] = {
-                            "reviewer": reviewer_name.strip(),
-                            "decision": final_status,
-                            "remarks": reviewer_remarks.strip(),
-                            "reviewed_at": datetime.now().isoformat(
-                                timespec="seconds"
+                        reviewer_remarks = st.text_area(
+                            "Review remarks / justification",
+                            placeholder=(
+                                "Explain the evidence checked and "
+                                "why the decision is appropriate."
                             )
-                        }
+                        )
 
-                        if final_status == "Approved":
+                        review_submitted = st.form_submit_button(
+                            "Submit review decision",
+                            type="primary"
+                        )
 
-                            new_follow_up = (
-                                "Your vendor registration has been "
-                                "approved following manual review. "
-                                "The onboarding process may proceed "
-                                "to the next stage."
+                    if review_submitted:
+
+                        if (
+                            not reviewer_name.strip()
+                            or not reviewer_remarks.strip()
+                        ):
+
+                            st.error(
+                                "Enter both reviewer name and review remarks."
                             )
 
                         else:
 
-                            new_follow_up = (
-                                "Your vendor registration has been "
-                                "rejected following manual review. "
-                                "Reason: "
-                                + reviewer_remarks.strip()
+                            final_status = (
+                                "Approved"
+                                if reviewer_decision == "Approve"
+                                else "Rejected"
                             )
 
-                        conn.execute(
-                            """
-                            UPDATE vendors
-                            SET status = ?,
-                                risk_level = ?,
-                                reasons = ?,
-                                follow_up = ?
-                            WHERE id = ?
-                            """,
-                            (
-                                final_status,
-                                final_risk,
-                                json.dumps(reasons),
-                                new_follow_up,
-                                int(selected_id)
+                            final_risk = (
+                                "Reviewed"
+                                if final_status == "Approved"
+                                else "High"
                             )
-                        )
 
-                        conn.commit()
+                            reasons["human_review"] = {
+                                "reviewer": reviewer_name.strip(),
+                                "decision": final_status,
+                                "remarks": reviewer_remarks.strip(),
+                                "reviewed_at": datetime.now().isoformat(
+                                    timespec="seconds"
+                                )
+                            }
 
-                        log_event(
-                            conn,
-                            int(selected_id),
-                            "HUMAN_REVIEW_DECISION",
-                            (
-                                f"Reviewer={reviewer_name.strip()}; "
-                                f"Decision={final_status}; "
-                                f"Remarks={reviewer_remarks.strip()}"
+                            if final_status == "Approved":
+
+                                new_follow_up = (
+                                    "Your vendor registration has been "
+                                    "approved following manual review. "
+                                    "The onboarding process may proceed "
+                                    "to the next stage."
+                                )
+
+                            else:
+
+                                new_follow_up = (
+                                    "Your vendor registration has been "
+                                    "rejected following manual review. "
+                                    "Reason: "
+                                    + reviewer_remarks.strip()
+                                )
+
+                            conn.execute(
+                                """
+                                UPDATE vendors
+                                SET status = ?,
+                                    risk_level = ?,
+                                    reasons = ?,
+                                    follow_up = ?
+                                WHERE id = ?
+                                """,
+                                (
+                                    final_status,
+                                    final_risk,
+                                    json.dumps(reasons),
+                                    new_follow_up,
+                                    int(selected_id)
+                                )
                             )
-                        )
 
-                        st.success(
-                            f"Submission #{selected_id} updated to "
-                            f"{final_status}."
-                        )
+                            conn.commit()
 
-                        st.rerun()
+                            log_event(
+                                conn,
+                                int(selected_id),
+                                "HUMAN_REVIEW_DECISION",
+                                (
+                                    f"Reviewer={reviewer_name.strip()}; "
+                                    f"Decision={final_status}; "
+                                    f"Remarks={reviewer_remarks.strip()}"
+                                )
+                            )
 
-            else:
+                            st.success(
+                                f"Submission #{selected_id} updated to "
+                                f"{final_status}."
+                            )
 
-                st.info(
-                    "No manual review is currently required "
-                    "for this submission."
+                            st.rerun()
+
+                else:
+
+                    st.info(
+                        "No manual review is currently required "
+                        "for this submission."
+                    )
+
+                # Audit trail.
+                st.markdown("### Audit trail")
+
+                audit_df = pd.read_sql_query(
+                    """
+                    SELECT timestamp, event, detail
+                    FROM audit
+                    WHERE vendor_id = ?
+                    ORDER BY id
+                    """,
+                    conn,
+                    params=(int(selected_id),)
                 )
 
-            st.markdown("### Audit trail")
+                if audit_df.empty:
 
-            audit_df = pd.read_sql_query(
-                """
-                SELECT timestamp, event, detail
-                FROM audit
-                WHERE vendor_id = ?
-                ORDER BY id
-                """,
-                conn,
-                params=(int(selected_id),)
-            )
+                    st.caption("No audit events recorded.")
 
-            if audit_df.empty:
-                st.caption("No audit events recorded.")
-            else:
-                st.dataframe(
-                    audit_df,
-                    use_container_width=True,
-                    hide_index=True
-                )
+                else:
+
+                    st.dataframe(
+                        audit_df,
+                        use_container_width=True,
+                        hide_index=True
+                    )
 
     conn.close()
 
