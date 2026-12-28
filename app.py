@@ -323,15 +323,11 @@ def validate(data, conn, document_hash, is_demo=False):
             )
 
     # Existing records:
-    # Demo submissions are excluded from duplicate checks.
+    # Demo scenarios are fully isolated from database records.
+    # Real submissions are checked against other real submissions.
+
     if is_demo:
-        existing_rows = conn.execute(
-            """
-            SELECT id, gstin, bank_account, document_hash
-            FROM vendors
-            WHERE COALESCE(document_name, '') != 'Synthetic demo data'
-            """
-        ).fetchall()
+        existing_rows = []
 
     else:
         existing_rows = conn.execute(
