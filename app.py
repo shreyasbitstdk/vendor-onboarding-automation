@@ -872,7 +872,176 @@ with tab2:
             st.write(
                 row["follow_up"]
             )
+            # -------------------- HUMAN REVIEW --------------------
 
+            st.divider()
+            st.markdown("### Human review")
+
+            if row["status"] == "Pending":
+
+                st.warning(
+                    "This vendor requires manual verification before "
+                    "onboarding can be completed."
+                )
+
+                with st.form(f"review_form_{selected}"):
+
+                    reviewer_decision = st.radio(
+                        "Select final reviewer decision",
+                        ["Approve", "Reject"],
+                        horizontal=True,
+                    )
+
+                    reviewer_name = st.text_input(
+                        "Reviewer name",
+                        placeholder="Enter reviewer name",
+                    )
+
+                    reviewer_reason = st.text_area(
+                        "Review remarks / justification",
+                        placeholder=(
+                            "Explain why this vendor is being approved "
+                            "or rejected. Mention the discrepancy checked."
+                        ),
+                    )
+
+                    review_submitted = st.form_submit_button(
+                        "Submit review decision",
+                        type="primary",
+                    )
+
+                if review_submitted:
+
+                    if not reviewer_name.strip():
+                        st.error("Please enter the reviewer name.")
+
+                    elif not reviewer_reason.strip():
+                        st.error(
+                            "Please provide a reason for the decision."
+                        )
+
+                    else:
+
+                        new_status = (
+                            "Approved"
+                            if reviewer_decision == "Approve"
+                            else "Rejected"
+                        )
+
+                        new_risk = (
+                            "Reviewed"
+                            if reviewer_decision == "Approve"
+                            else "High"
+                        )
+
+                        # Preserve original validation findings.
+                        try:
+                            updated_reasons = json.loads(
+                                row["reasons"] or "{}"
+                            )
+                        except (json.JSONDecodeError, TypeError):
+                            updated_reasons = {}
+
+                        updated_reasons["human_review"] = {
+                            "reviewer": reviewer_name.strip(),
+                            "decision": new_status,
+                            "remarks": reviewer_reason.strip(),
+                            "reviewed_at": datetime.now().isoformat(
+                                timespec="seconds"
+                            ),
+                        }
+
+                        if new_status == "Approved":
+                            updated_follow_up = (
+                                "Your vendor registration has been "
+                                "approved following manual review. "
+                                "The onboarding process may proceed "
+                                "to the next stage."
+                            )
+                        else:
+                            updated_follow_up = (
+                                "Your vendor registration has been "
+                                "rejected following manual review. "
+                                "Reason: "
+                                + reviewer_reason.strip()
+                                + ". Please contact the procurement "
+                                "team for clarification."
+                            )
+
+                        # Update vendor record.
+                        conn.execute(
+                            """
+                            UPDATE vendors
+                            SET status = ?,
+                                risk_level = ?,
+                                reasons = ?,
+                                follow_up = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                new_status,
+                                new_risk,
+                                json.dumps(updated_reasons),
+                                updated_follow_up,
+                                int(selected),
+                            ),
+                        )
+
+                        conn.commit()
+
+                        # Record the review in the audit trail.
+                        log_event(
+                            conn,
+                            int(selected),
+                            "HUMAN_REVIEW_DECISION",
+                            (
+                                f"Reviewer={reviewer_name.strip()}; "
+                                f"Decision={new_status}; "
+                                f"Remarks={reviewer_reason.strip()}"
+                            ),
+                        )
+
+                        conn.close()
+
+                        st.success(
+                            f"Submission #{selected} has been "
+                            f"{new_status.lower()} successfully."
+                        )
+
+                        st.rerun()
+
+            else:
+
+                st.success(
+                    f"This submission has already been marked "
+                    f"{row['status']}."
+                )
+
+                try:
+                    review_data = json.loads(
+                        row["reasons"] or "{}"
+                    ).get("human_review")
+
+                    if review_data:
+                        st.markdown("**Previous reviewer decision**")
+                        st.write(
+                            f"Reviewer: {review_data.get('reviewer', '')}"
+                        )
+                        st.write(
+                            f"Decision: {review_data.get('decision', '')}"
+                        )
+                        st.write(
+                            f"Remarks: {review_data.get('remarks', '')}"
+                        )
+                        st.write(
+                            f"Reviewed at: "
+                            f"{review_data.get('reviewed_at', '')}"
+                        )
+
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            # -------------------- END HUMAN REVIEW --------------------
             # Audit trail
 
             audit = pd.read_sql_query(
