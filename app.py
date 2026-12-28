@@ -1183,10 +1183,95 @@ with tab3:
 
     st.json(scenarios[chosen_scenario])
 
-    if st.button(
-        "Run selected demo scenario",
-        type="primary"
-    ):
+            if st.button(
+            "Run selected demo scenario",
+            type="primary"
+        ):
+            conn = db()
+
+            data = scenarios[chosen_scenario]
+
+            status, risk, passed, warnings, hard = validate(
+                data,
+                conn,
+                ""
+            )
+
+            follow_up = make_follow_up(
+                status,
+                warnings,
+                hard
+            )
+
+            document_name = "Synthetic demo data"
+            document_hash = ""
+
+            extracted_json = json.dumps(data)
+
+            reasons = json.dumps({
+                "passed": passed,
+                "warnings": warnings,
+                "hard": hard
+            })
+
+            cursor = conn.execute(
+                """
+                INSERT INTO vendors (
+                    created_at,
+                    vendor_name,
+                    country,
+                    gstin,
+                    pan,
+                    bank_account,
+                    bank_name,
+                    email,
+                    document_name,
+                    document_hash,
+                    extracted_json,
+                    status,
+                    risk_level,
+                    reasons,
+                    follow_up
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    datetime.now().isoformat(timespec="seconds"),
+                    data["vendor_name"],
+                    data["country"],
+                    data["gstin"],
+                    data["pan"],
+                    data["bank_account"],
+                    data["bank_name"],
+                    data["email"],
+                    document_name,
+                    document_hash,
+                    extracted_json,
+                    status,
+                    risk,
+                    reasons,
+                    follow_up
+                )
+            )
+
+            demo_id = cursor.lastrowid
+
+            conn.commit()
+
+            log_event(
+                conn,
+                demo_id,
+                "DEMO_SCENARIO_RUN",
+                f"Scenario={chosen_scenario}; Status={status}; Risk={risk}"
+            )
+
+            conn.close()
+
+            st.success(
+                f"Demo scenario created as submission #{demo_id}: "
+                f"{status} ({risk} risk). "
+                "Open the Operations dashboard to inspect it."
+            )
 
         conn = db()
 
