@@ -486,55 +486,117 @@ tab1, tab2, tab3 = st.tabs(
 # TAB 1: NEW SUBMISSION
 # ============================================================
 
-with tab1:
+# -------------------- MULTI-DOCUMENT UPLOAD --------------------
 
-    st.subheader(
-        "1. Upload vendor documents"
-    )
+uploaded = st.file_uploader(
+    "Upload vendor documents (multiple PDFs supported)",
+    type=["pdf"],
+    accept_multiple_files=True,
+    help=(
+        "Upload company registration, GST certificate, "
+        "PAN card and cancelled cheque / bank proof."
+    ),
+)
 
-    uploaded = st.file_uploader(
-        "Upload a vendor registration PDF",
-        type=["pdf"],
-    )
+extracted_text = ""
+doc_hash = ""
+uploaded_names = []
 
-    extracted_text = ""
-    doc_hash = ""
+document_results = []
 
-    if uploaded:
+if uploaded:
 
-        file_bytes = uploaded.getvalue()
+    combined_text = []
+    combined_hashes = []
 
-        doc_hash = hashlib.sha256(
-            file_bytes
-        ).hexdigest()
+    st.markdown("### Uploaded document checklist")
 
-        extracted_text = pdf_text(file_bytes)
+    for index, file in enumerate(uploaded):
 
-        if extracted_text:
+        st.markdown(f"**Document {index + 1}: {file.name}**")
+
+        document_type = st.selectbox(
+            f"Select document category for {file.name}",
+            [
+                "Company registration certificate",
+                "GST registration certificate",
+                "PAN card",
+                "Cancelled cheque / bank proof",
+                "Other supporting document",
+            ],
+            key=f"document_type_{index}_{file.name}",
+        )
+
+        file_bytes = file.getvalue()
+
+        file_hash = hashlib.sha256(file_bytes).hexdigest()
+
+        combined_hashes.append(file_hash)
+
+        uploaded_names.append(file.name)
+
+        text_content = pdf_text(file_bytes)
+
+        document_results.append({
+            "filename": file.name,
+            "document_type": document_type,
+            "text": text_content,
+            "hash": file_hash,
+        })
+
+        if text_content.strip():
+
+            combined_text.append(
+                f"\nDOCUMENT TYPE: {document_type}\n"
+                f"FILE NAME: {file.name}\n"
+                f"{text_content}\n"
+            )
 
             st.success(
-                f"PDF received: {uploaded.name} — text layer detected."
+                f"{document_type}: Text extracted successfully."
             )
 
         else:
 
             st.warning(
-                "No selectable text found. This may be a scanned PDF; "
-                "enter the fields manually or configure OCR."
+                f"{file.name}: No selectable text found. "
+                "Manual verification or OCR is required."
             )
 
-    # Document preview
+    extracted_text = "\n".join(combined_text)
 
-    with st.expander(
-        "Document text preview",
-        expanded=False,
-    ):
+    doc_hash = hashlib.sha256(
+        "|".join(sorted(combined_hashes)).encode("utf-8")
+    ).hexdigest()
 
-        st.text(
-            extracted_text[:5000]
-            if extracted_text
-            else "No extractable text."
-        )
+    uploaded_names = ", ".join(uploaded_names)
+
+    st.info(
+        f"{len(uploaded)} document(s) uploaded successfully."
+    )
+
+    with st.expander("Document extraction preview"):
+
+        for document in document_results:
+
+            st.markdown(
+                f"**{document['document_type']} — "
+                f"{document['filename']}**"
+            )
+
+            st.text(
+                document["text"][:3000]
+                if document["text"]
+                else "No extractable text."
+            )
+
+else:
+
+    st.info(
+        "Upload the vendor's supporting PDF documents to begin."
+    )
+
+# -------------------- END MULTI-DOCUMENT UPLOAD --------------------
 
     # Extract information
 
