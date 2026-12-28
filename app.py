@@ -556,37 +556,7 @@ if uploaded:
         use_container_width=True,
         hide_index=True
     )
-        if text_content.strip():
-
-            combined_text.append(
-                f"\nDOCUMENT TYPE: {document_type}\n"
-                f"FILE NAME: {file.name}\n"
-                f"{text_content}\n"
-            )
-
-            st.success(
-                f"{document_type}: Text extracted successfully."
-            )
-
-        else:
-
-            st.warning(
-                f"{file.name}: No selectable text found. "
-                "Manual verification or OCR is required."
-            )
-
-    extracted_text = "\n".join(combined_text)
-
-    doc_hash = hashlib.sha256(
-        "|".join(sorted(combined_hashes)).encode("utf-8")
-    ).hexdigest()
-
-    uploaded_names = ", ".join(uploaded_names)
-
-    st.info(
-        f"{len(uploaded)} document(s) uploaded successfully."
-    )
-
+        
     with st.expander("Document extraction preview"):
 
         for document in document_results:
@@ -602,10 +572,6 @@ if uploaded:
                 else "No extractable text."
             )
 
-else:
-
-    st.info(
-        "Upload the vendor's supporting PDF documents to begin."
     )
 
 # -------------------- END MULTI-DOCUMENT UPLOAD --------------------
